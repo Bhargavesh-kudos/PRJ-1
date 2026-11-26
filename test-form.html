@@ -120,20 +120,28 @@
             />
           </div>
 
+          <!-- Gender as RADIO BUTTONS (common on govt/exam forms) -->
           <div>
-            <label class="block font-bold text-slate-700 mb-1" for="gender">Gender</label>
-            <select
-              id="gender"
-              name="gender"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 bg-white"
-            >
-              <option value="">Select Gender</option>
-              <option value="Male">Male</option>
-              <option value="Female">Female</option>
-              <option value="Other">Other</option>
-            </select>
+            <fieldset>
+              <legend class="block font-bold text-slate-700 mb-2">Gender</legend>
+              <div class="flex items-center gap-4">
+                <label class="flex items-center gap-1.5 cursor-pointer">
+                  <input type="radio" name="gender" value="Male" class="accent-teal-600" />
+                  <span class="text-slate-700">Male</span>
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer">
+                  <input type="radio" name="gender" value="Female" class="accent-teal-600" />
+                  <span class="text-slate-700">Female</span>
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer">
+                  <input type="radio" name="gender" value="Other" class="accent-teal-600" />
+                  <span class="text-slate-700">Other</span>
+                </label>
+              </div>
+            </fieldset>
           </div>
 
+          <!-- Category as SELECT dropdown -->
           <div>
             <label class="block font-bold text-slate-700 mb-1" for="category">Category / Reservation</label>
             <select
@@ -148,6 +156,74 @@
               <option value="ST">ST - Scheduled Tribe</option>
               <option value="EWS">EWS - Economically Weaker Section</option>
             </select>
+          </div>
+
+          <!-- Marital Status as RADIO BUTTONS -->
+          <div>
+            <fieldset>
+              <legend class="block font-bold text-slate-700 mb-2">Marital Status</legend>
+              <div class="flex items-center gap-4">
+                <label class="flex items-center gap-1.5 cursor-pointer">
+                  <input type="radio" name="marital_status" value="Single" class="accent-teal-600" />
+                  <span class="text-slate-700">Single / Unmarried</span>
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer">
+                  <input type="radio" name="marital_status" value="Married" class="accent-teal-600" />
+                  <span class="text-slate-700">Married</span>
+                </label>
+              </div>
+            </fieldset>
+          </div>
+
+          <!-- Nationality as SELECT -->
+          <div>
+            <label class="block font-bold text-slate-700 mb-1" for="nationality">Nationality</label>
+            <select
+              id="nationality"
+              name="nationality"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 bg-white"
+            >
+              <option value="">Select Nationality</option>
+              <option value="Indian">Indian</option>
+              <option value="NRI">NRI (Non-Resident Indian)</option>
+              <option value="Foreign">Foreign National</option>
+            </select>
+          </div>
+
+          <!-- Religion as SELECT -->
+          <div>
+            <label class="block font-bold text-slate-700 mb-1" for="religion">Religion</label>
+            <select
+              id="religion"
+              name="religion"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 bg-white"
+            >
+              <option value="">Select Religion</option>
+              <option value="Hindu">Hindu</option>
+              <option value="Muslim">Muslim</option>
+              <option value="Christian">Christian</option>
+              <option value="Sikh">Sikh</option>
+              <option value="Buddhist">Buddhist</option>
+              <option value="Jain">Jain</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+
+          <!-- Disability as RADIO -->
+          <div>
+            <fieldset>
+              <legend class="block font-bold text-slate-700 mb-2">Person with Disability (PwD)?</legend>
+              <div class="flex items-center gap-4">
+                <label class="flex items-center gap-1.5 cursor-pointer">
+                  <input type="radio" name="disability" value="No" class="accent-teal-600" />
+                  <span class="text-slate-700">No</span>
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer">
+                  <input type="radio" name="disability" value="Yes" class="accent-teal-600" />
+                  <span class="text-slate-700">Yes</span>
+                </label>
+              </div>
+            </fieldset>
           </div>
 
           <div>
@@ -174,13 +250,21 @@
 
           <div>
             <label class="block font-bold text-slate-700 mb-1" for="bloodGroup">Blood Group</label>
-            <input
-              type="text"
+            <select
               id="bloodGroup"
               name="blood_group"
-              placeholder="e.g. O+, B+, A+"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
-            />
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 bg-white"
+            >
+              <option value="">Select Blood Group</option>
+              <option value="A+">A+</option>
+              <option value="A-">A-</option>
+              <option value="B+">B+</option>
+              <option value="B-">B-</option>
+              <option value="O+">O+</option>
+              <option value="O-">O-</option>
+              <option value="AB+">AB+</option>
+              <option value="AB-">AB-</option>
+            </select>
           </div>
         </div>
       </div>
@@ -534,6 +618,27 @@
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- Terms & Declaration Checkbox -->
+      <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+        <div class="flex items-center gap-2 pb-3 border-b border-slate-100">
+          <i class="fa-solid fa-clipboard-check text-teal-600 text-base"></i>
+          <h2 class="text-sm font-extrabold text-slate-900 uppercase tracking-wider">
+            5. Declaration & Agreement
+          </h2>
+        </div>
+
+        <div class="space-y-3 text-xs">
+          <label class="flex items-start gap-2 cursor-pointer">
+            <input type="checkbox" name="agree_terms" value="yes" class="accent-teal-600 mt-0.5" />
+            <span class="text-slate-700">I hereby declare that all the information provided is correct and I agree to the terms and conditions.</span>
+          </label>
+          <label class="flex items-start gap-2 cursor-pointer">
+            <input type="checkbox" name="agree_newsletter" value="yes" class="accent-teal-600 mt-0.5" />
+            <span class="text-slate-700">I would like to receive updates and newsletters via email.</span>
+          </label>
         </div>
       </div>
 

@@ -3,9 +3,10 @@
  * FILE: extension/content/domInjector.js
  * PURPOSE: Content Script that runs inside target web pages.
  *          Works differently for Normal (Free) Users vs Premium Users:
- *          - Normal User: Standard attribute matching + 120ms human-like delay
- *          - Premium User: Deep label/context AI mapping + Multi-Step Auto-Next
- *            + optional Instant Turbo Fill Speed
+ *          - Normal User: Standard attribute matching + label context for
+ *            radio/select/checkbox + 120ms human-like delay
+ *          - Premium User: Deep label/context AI mapping for ALL elements +
+ *            Multi-Step Auto-Next + optional Instant Turbo Fill Speed
  * ============================================================================
  */
 
@@ -204,6 +205,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (k.includes("pin code") || k.includes("pincode") || k.includes("zip")) {
       matches.push("pin", "pincode", "zip", "postal", "postal_code");
     }
+    if (k.includes("marital") || k.includes("marriage")) {
+      matches.push("marital", "marital_status", "marriage_status", "married");
+    }
+    if (k.includes("nationality")) {
+      matches.push("nationality", "citizen", "citizenship");
+    }
+    if (k.includes("religion")) {
+      matches.push("religion", "dharm", "faith");
+    }
+    if (k.includes("disability") || k.includes("pwd")) {
+      matches.push("disability", "pwd", "handicap", "differently_abled", "divyang");
+    }
 
     return Array.from(new Set(matches.map((m) => m.toLowerCase())));
   }
@@ -332,6 +345,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         no: ["n", "no", "false", "nahi", "0"],
         single: ["unmarried", "single", "never married"],
         married: ["married", "vivahit"],
+        hindu: ["hindu", "hinduism"],
+        muslim: ["muslim", "islam"],
+        christian: ["christian", "christianity"],
+        sikh: ["sikh", "sikhism"],
+        buddhist: ["buddhist", "buddhism"],
+        jain: ["jain", "jainism"],
         lower: ["lower", "lb", "lower berth"],
         middle: ["middle", "mb", "middle berth"],
         upper: ["upper", "ub", "upper berth"],
@@ -344,11 +363,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         "ac 1st class": ["1a", "first ac", "ac 1", "ac first"],
         "executive chair car": ["ec", "exec", "executive"],
         "ac chair car": ["cc", "chair car"],
-        second: ["2s", "second sitting"]
+        second: ["2s", "second sitting"],
+        veg: ["veg", "vegetarian", "pure veg", "jain food"],
+        "non veg": ["non veg", "nonveg", "non-veg", "non vegetarian"],
+        haryana: ["hr", "haryana"],
+        delhi: ["dl", "delhi", "delhi ncr", "new delhi"],
+        "uttar pradesh": ["up", "uttar pradesh"],
+        rajasthan: ["rj", "rajasthan"],
+        punjab: ["pb", "punjab"],
+        maharashtra: ["mh", "maharashtra"],
+        karnataka: ["ka", "karnataka"],
+        "tamil nadu": ["tn", "tamil nadu"],
+        "west bengal": ["wb", "west bengal"],
+        gujarat: ["gj", "gujarat"],
+        "madhya pradesh": ["mp", "madhya pradesh"],
+        bihar: ["br", "bihar"],
       };
 
       const synKey = Object.keys(synonymMap).find(
-        (k) => k === target || target.includes(k) || k.includes(target)
+        (k) => k === target || target.includes(k) || k.includes(target) || synonymMap[k].includes(target)
       );
       if (synKey) {
         const allowed = synonymMap[synKey];
@@ -425,11 +458,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   /**
    * Smartly selects the matching radio button in a radio group.
+   * Uses comprehensive synonym map for best matching across Indian portals.
    */
   function smartCheckRadio(radioEl, rawTargetValue) {
     if (!radioEl || !rawTargetValue) return false;
     const target = String(rawTargetValue).trim().toLowerCase();
 
+    // Get label text for this specific radio option
     let labelText = "";
     if (radioEl.id) {
       const lbl = document.querySelector(`label[for="${radioEl.id}"]`);
@@ -439,22 +474,129 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const radioVal = (radioEl.value || "").trim().toLowerCase();
     const radioDescriptor = `${radioVal} ${labelText} ${parentText}`.trim().toLowerCase();
 
-    const isMatch =
-      radioDescriptor.includes(target) ||
-      target.includes(radioVal) ||
-      (target === "male" && (radioDescriptor.includes("male") || radioDescriptor.includes("men") || radioVal === "m")) ||
-      (target === "female" && (radioDescriptor.includes("female") || radioDescriptor.includes("women") || radioVal === "f")) ||
-      (target === "yes" && (radioDescriptor.includes("yes") || radioVal === "1" || radioVal === "y")) ||
-      (target === "no" && (radioDescriptor.includes("no") || radioVal === "0" || radioVal === "n"));
-
-    if (isMatch) {
+    // 1. Direct match — value or label matches target
+    if (radioDescriptor.includes(target) || target.includes(radioVal)) {
       radioEl.checked = true;
       radioEl.dispatchEvent(new Event("input", { bubbles: true }));
       radioEl.dispatchEvent(new Event("change", { bubbles: true }));
       radioEl.dispatchEvent(new Event("click", { bubbles: true }));
       return true;
     }
+
+    // 2. Synonym map — comprehensive list for Indian portals
+    const synonymMap = {
+      male: ["m", "male", "men", "boy", "purush", "1"],
+      female: ["f", "female", "women", "girl", "mahila", "stri", "2"],
+      other: ["o", "other", "transgender", "tg", "3"],
+      general: ["gen", "ur", "unreserved", "general", "open"],
+      obc: ["obc", "obc-ncl", "other backward class", "bca", "bcb", "bc"],
+      sc: ["sc", "scheduled caste", "dalit"],
+      st: ["st", "scheduled tribe", "adivasi"],
+      ews: ["ews", "economically weaker section", "economically weaker"],
+      indian: ["ind", "india", "indian", "bharat", "citizen of india"],
+      yes: ["y", "yes", "true", "haan", "1", "agree"],
+      no: ["n", "no", "false", "nahi", "0", "disagree"],
+      single: ["unmarried", "single", "never married"],
+      married: ["married", "vivahit"],
+      hindu: ["hindu", "hinduism"],
+      muslim: ["muslim", "islam"],
+      christian: ["christian", "christianity"],
+      sikh: ["sikh", "sikhism"],
+      buddhist: ["buddhist", "buddhism"],
+      jain: ["jain", "jainism"],
+      veg: ["veg", "vegetarian", "pure veg"],
+      "non veg": ["non veg", "nonveg", "non-veg", "non vegetarian"],
+    };
+
+    // Find which synonym group the target belongs to
+    const synKey = Object.keys(synonymMap).find(
+      (k) => k === target || target.includes(k) || k.includes(target) || synonymMap[k].includes(target)
+    );
+
+    if (synKey) {
+      const allowed = synonymMap[synKey];
+      const isMatch = allowed.some(
+        (w) => radioVal === w || radioDescriptor.includes(w)
+      );
+      if (isMatch) {
+        radioEl.checked = true;
+        radioEl.dispatchEvent(new Event("input", { bubbles: true }));
+        radioEl.dispatchEvent(new Event("change", { bubbles: true }));
+        radioEl.dispatchEvent(new Event("click", { bubbles: true }));
+        return true;
+      }
+    }
+
     return false;
+  }
+
+  /**
+   * Smartly handles a checkbox — checks it if the value suggests "yes/agree/true"
+   * or if the label context matches the target value.
+   */
+  function smartCheckbox(checkboxEl, rawTargetValue) {
+    if (!checkboxEl) return false;
+    const target = String(rawTargetValue || "").trim().toLowerCase();
+
+    // Get label text for this checkbox
+    let labelText = "";
+    if (checkboxEl.id) {
+      const lbl = document.querySelector(`label[for="${checkboxEl.id}"]`);
+      if (lbl) labelText = lbl.innerText.toLowerCase();
+    }
+    const parentText = (checkboxEl.closest("label, div, td, p")?.innerText || "").toLowerCase();
+    const cbVal = (checkboxEl.value || "").trim().toLowerCase();
+    const cbDescriptor = `${cbVal} ${labelText} ${parentText}`;
+
+    // Check if the target value means "should check this box"
+    const positiveWords = ["yes", "true", "1", "agree", "opt", "checked", "accept", "haan", "y"];
+    const shouldCheck = positiveWords.some((w) => target.includes(w)) ||
+      cbDescriptor.includes(target) ||
+      target.includes(cbVal);
+
+    if (shouldCheck) {
+      checkboxEl.checked = true;
+      checkboxEl.dispatchEvent(new Event("input", { bubbles: true }));
+      checkboxEl.dispatchEvent(new Event("change", { bubbles: true }));
+      checkboxEl.dispatchEvent(new Event("click", { bubbles: true }));
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Helper: Get label/context text for ANY form element (used for free + premium users).
+   * For radio, select, checkbox — always reads labels so they can be matched.
+   * For text inputs — only reads labels if Premium AI mapping is on.
+   */
+  function getDescriptor(inputEl, isChoiceElement) {
+    // Base descriptor: name, id, placeholder (all users)
+    let descriptor = `${inputEl.name || ""} ${inputEl.id || ""} ${
+      inputEl.placeholder || ""
+    }`.toLowerCase();
+
+    // For choice elements (radio, select, checkbox) — ALWAYS include label context
+    // For text/textarea — only include if Premium AI mapping is on
+    if (isChoiceElement || (message.isPremium && message.useAiMapping)) {
+      const ariaLabel = inputEl.getAttribute("aria-label") || "";
+      let labelText = "";
+      if (inputEl.id) {
+        const linkedLabel = document.querySelector(`label[for="${inputEl.id}"]`);
+        if (linkedLabel) labelText = linkedLabel.innerText;
+      }
+      // For radio buttons, also check the fieldset/legend for group context
+      if (inputEl.type === "radio") {
+        const fieldset = inputEl.closest("fieldset");
+        if (fieldset) {
+          const legend = fieldset.querySelector("legend");
+          if (legend) labelText += " " + legend.innerText;
+        }
+      }
+      const parentText = inputEl.closest("label, div, fieldset, td")?.innerText?.slice(0, 80) || "";
+      descriptor += ` ${ariaLabel} ${labelText} ${parentText}`.toLowerCase();
+    }
+
+    return descriptor;
   }
 
   // 3. Scan DOM Inputs
@@ -467,23 +609,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const delayPerField = message.useTurboSpeed ? 15 : 120;
   let filledCount = 0;
 
-  inputs.forEach((inputEl, idx) => {
-    // Normal (Free) User: Only checks name, id, and placeholder attributes
-    let descriptor = `${inputEl.name || ""} ${inputEl.id || ""} ${
-      inputEl.placeholder || ""
-    }`.toLowerCase();
+  // Track which radio groups have already been handled (to avoid double counting)
+  const handledRadioGroups = new Set();
 
-    // PREMIUM FEATURE 1: AI / Deep Label & Context Mapping
-    if (message.isPremium && message.useAiMapping) {
-      const ariaLabel = inputEl.getAttribute("aria-label") || "";
-      let labelText = "";
-      if (inputEl.id) {
-        const linkedLabel = document.querySelector(`label[for="${inputEl.id}"]`);
-        if (linkedLabel) labelText = linkedLabel.innerText;
-      }
-      const parentText = inputEl.closest("label, div")?.innerText?.slice(0, 80) || "";
-      descriptor += ` ${ariaLabel} ${labelText} ${parentText}`.toLowerCase();
+  inputs.forEach((inputEl, idx) => {
+    const isRadio = inputEl.type === "radio";
+    const isCheckbox = inputEl.type === "checkbox";
+    const isSelect = inputEl.tagName === "SELECT";
+    const isChoiceElement = isRadio || isCheckbox || isSelect;
+
+    // Skip radio buttons whose group has already been handled
+    if (isRadio && inputEl.name && handledRadioGroups.has(inputEl.name)) {
+      return; // already filled this radio group
     }
+
+    // Build descriptor with label context for choice elements
+    let descriptor = getDescriptor(inputEl, isChoiceElement);
 
     let valueToInject = null;
 
@@ -527,17 +668,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       setTimeout(() => {
         inputEl.focus();
 
-        if (inputEl.tagName === "SELECT") {
+        if (isSelect) {
           smartSelectOption(inputEl, valueToInject);
-        } else if (inputEl.type === "radio") {
-          smartCheckRadio(inputEl, valueToInject);
-        } else if (inputEl.type === "checkbox") {
-          const valLower = String(valueToInject).toLowerCase();
-          const shouldCheck = ["yes", "true", "1", "agree", "opt", "checked"].some((w) => valLower.includes(w));
-          if (shouldCheck) {
-            inputEl.checked = true;
-            inputEl.dispatchEvent(new Event("change", { bubbles: true }));
+        } else if (isRadio) {
+          // For radio buttons: find all radios in same group and check the right one
+          const groupName = inputEl.name;
+          if (groupName) {
+            const allRadiosInGroup = document.querySelectorAll(`input[type="radio"][name="${groupName}"]`);
+            let matched = false;
+            allRadiosInGroup.forEach((radio) => {
+              if (!matched && smartCheckRadio(radio, valueToInject)) {
+                matched = true;
+              }
+            });
+            // Mark this group as handled so we don't process it again
+            handledRadioGroups.add(groupName);
+          } else {
+            // No name attribute — just try this single radio
+            smartCheckRadio(inputEl, valueToInject);
           }
+        } else if (isCheckbox) {
+          smartCheckbox(inputEl, valueToInject);
         } else {
           inputEl.value = valueToInject;
           inputEl.dispatchEvent(new Event("input", { bubbles: true }));
