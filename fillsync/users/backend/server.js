@@ -34,7 +34,8 @@ initDatabase();
 
 // 2. Global Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "15mb" }));
+app.use(express.urlencoded({ limit: "15mb", extended: true }));
 
 // 3. Health Check Route
 app.get("/api/health", (req, res) => {
@@ -100,6 +101,27 @@ app.use("/api/subscribe", subscriptionRoutes);
 app.use("/api/admin", adminRoutes);
 // Also keep /api/admin/subscribe/* alias for backward compatibility
 app.use("/api/admin/subscribe", subscriptionRoutes);
+
+// 6.5 Global JSON Error Handler (prevents HTML error pages like 413 Payload Too Large)
+app.use((err, req, res, next) => {
+  if (err && (err.type === "entity.too.large" || err.status === 413)) {
+    return res.status(413).json({
+      success: false,
+      message: "Uploaded file is too large (max 15 MB). Please choose a smaller image or compress it."
+    });
+  }
+  if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid JSON payload sent to server."
+    });
+  }
+  console.error("Unhandled Server Error:", err);
+  return res.status(err?.status || 500).json({
+    success: false,
+    message: err?.message || "Internal server error."
+  });
+});
 
 // 7. Start Server (binds to 0.0.0.0 for Cloud Deployment & Localhost)
 app.listen(PORT, "0.0.0.0", () => {
