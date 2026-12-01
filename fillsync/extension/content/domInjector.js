@@ -12,42 +12,244 @@
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // -------------------------------------------------------------------------
-  // MODE A: SMART TEMPLATE INJECTION (With {Variable} Prompts)
+  // MODE A: SMART TEMPLATE INJECTION (Inbuilt FillSync Modal + Live Preview)
   // -------------------------------------------------------------------------
   if (message.action === "FILLSYNC_INJECT_TEMPLATE") {
-    let finalBody = message.templateBody || "";
+    const rawTemplateBody = message.templateBody || "";
     const vars = message.variables || [];
 
+    // Helper: check if an element is actually visible on screen
+    function isVisibleEl(el) {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+    }
+
+    // 1. Capture the best target editor BEFORE opening the modal
+    const activeEl = document.activeElement;
+    let targetEditor = null;
+    if (
+      activeEl &&
+      (activeEl.tagName === "TEXTAREA" ||
+        (activeEl.tagName === "INPUT" && (!activeEl.type || activeEl.type === "text")) ||
+        activeEl.isContentEditable) &&
+      isVisibleEl(activeEl)
+    ) {
+      targetEditor = activeEl;
+    } else {
+      const candidates = [
+        ...document.querySelectorAll('div[aria-label="Message Body"][contenteditable="true"]'),
+        ...document.querySelectorAll('div[role="textbox"][contenteditable="true"]'),
+        ...document.querySelectorAll("textarea"),
+        ...document.querySelectorAll('[contenteditable="true"]')
+      ];
+      targetEditor = candidates.find((el) => isVisibleEl(el)) || null;
+    }
+
+    // Helper: reliably inject text into Gmail contenteditable, React/Angular inputs, or textarea
+    function injectIntoEditor(editor, textToInject) {
+      if (!editor) return false;
+      editor.focus();
+
+      if (editor.isContentEditable) {
+        // Select existing content or place cursor, then use insertText so Gmail/rich editors register it
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(editor);
+        selection.removeAllRanges();
+        selection.addRange(range);
+
+        const inserted = document.execCommand("insertText", false, textToInject);
+        if (!inserted) {
+          editor.innerText = textToInject;
+        }
+        editor.dispatchEvent(new InputEvent("input", { bubbles: true, data: textToInject, inputType: "insertText" }));
+        editor.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      }
+
+      const proto =
+        editor.tagName === "TEXTAREA"
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
+      const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (nativeSetter) {
+        nativeSetter.call(editor, textToInject);
+      } else {
+        editor.value = textToInject;
+      }
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      editor.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    }
+
+    // Remove any previous modal if open
+    const existingHost = document.getElementById("fillsync-template-modal-host");
+    if (existingHost) existingHost.remove();
+
+    // 2. Create inbuilt Shadow DOM FillSync Modal (never shows "mail.google.com says")
+    const host = document.createElement("div");
+    host.id = "fillsync-template-modal-host";
+    host.style.cssText = "position:fixed;inset:0;z-index:2147483647;";
+    const shadow = host.attachShadow({ mode: "open" });
+
+    const initialValues = {};
     vars.forEach((v) => {
-      const defaultVal = v.toLowerCase().includes("name") && v.toLowerCase().includes("my")
-        ? message.userName || ""
-        : "";
-      const userVal = window.prompt(`FillSync Template — Enter value for {${v}}:`, defaultVal);
-      if (userVal !== null) {
-        finalBody = finalBody.replaceAll(`{${v}}`, userVal);
+      const lower = v.toLowerCase();
+      initialValues[v] =
+        lower.includes("name") && lower.includes("my") ? message.userName || "" : "";
+    });
+
+    function buildPreviewText() {
+      let result = rawTemplateBody;
+      vars.forEach((v) => {
+        const val = initialValues[v] ?? "";
+        result = result.replaceAll(`{${v}}`, val !== "" ? val : `{${v}}`);
+      });
+      return result;
+    }
+
+    shadow.innerHTML = `
+      <style>
+        * { box-sizing: border-box; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+        .backdrop {
+          position: fixed; inset: 0; background: rgba(15, 23, 42, 0.65);
+          backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; padding: 16px;
+        }
+        .card {
+          width: 100%; max-width: 520px; max-height: 90vh; overflow-y: auto;
+          background: #ffffff; color: #0f172a; border-radius: 14px;
+          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35); border: 1px solid #e2e8f0;
+        }
+        .header {
+          display: flex; align-items: center; justify-content: space-between;
+          padding: 14px 18px; background: #0f172a; color: #ffffff; border-radius: 14px 14px 0 0;
+        }
+        .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }
+        .badge { background: #14b8a6; color: #042f2e; font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
+        .close-btn { background: none; border: none; color: #94a3b8; font-size: 20px; cursor: pointer; line-height: 1; }
+        .close-btn:hover { color: #ffffff; }
+        .body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+        .field { display: flex; flex-direction: column; gap: 4px; }
+        .field label { font-size: 12px; font-weight: 600; color: #334155; }
+        .field input {
+          padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px;
+          outline: none; background: #f8fafc; color: #0f172a;
+        }
+        .field input:focus { border-color: #14b8a6; background: #ffffff; }
+        .preview-label { font-size: 12px; font-weight: 700; color: #0f766e; display: flex; justify-content: space-between; }
+        textarea.preview {
+          width: 100%; min-height: 160px; padding: 10px; border: 1px solid #99f6e4;
+          border-radius: 8px; font-size: 13px; line-height: 1.45; resize: vertical;
+          background: #f0fdfa; color: #0f172a; outline: none;
+        }
+        textarea.preview:focus { border-color: #0d9488; background: #ffffff; }
+        .footer {
+          display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px;
+          border-top: 1px solid #e2e8f0; background: #f8fafc; border-radius: 0 0 14px 14px;
+        }
+        .btn { padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; border: none; }
+        .btn-cancel { background: #e2e8f0; color: #334155; }
+        .btn-copy { background: #0f172a; color: #ffffff; }
+        .btn-ok { background: #14b8a6; color: #ffffff; }
+        .btn-ok:hover { background: #0d9488; }
+        .hint { font-size: 11px; color: #64748b; }
+      </style>
+      <div class="backdrop">
+        <div class="card">
+          <div class="header">
+            <div class="brand">⚡ FillSync <span class="badge">Inbuilt Template</span></div>
+            <button class="close-btn" id="fs-close" title="Close">&times;</button>
+          </div>
+          <div class="body">
+            <div id="fs-vars"></div>
+            <div class="field">
+              <div class="preview-label">
+                <span>Live Preview (you can also edit before clicking OK)</span>
+                <span class="hint">${targetEditor ? "Target textbox detected ✓" : "No textbox found — will copy"}</span>
+              </div>
+              <textarea class="preview" id="fs-preview"></textarea>
+            </div>
+          </div>
+          <div class="footer">
+            <button class="btn btn-cancel" id="fs-cancel">Cancel</button>
+            <button class="btn btn-copy" id="fs-copy">Copy</button>
+            <button class="btn btn-ok" id="fs-ok">OK &amp; Inject</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const varsContainer = shadow.getElementById("fs-vars");
+    const previewEl = shadow.getElementById("fs-preview");
+    previewEl.value = buildPreviewText();
+
+    if (vars.length === 0) {
+      varsContainer.innerHTML = `<div class="hint">No variables in this template. Review preview below and click OK &amp; Inject.</div>`;
+    } else {
+      vars.forEach((v, index) => {
+        const wrap = document.createElement("div");
+        wrap.className = "field";
+        wrap.style.marginBottom = "8px";
+
+        const lbl = document.createElement("label");
+        lbl.textContent = v.replaceAll("_", " ");
+
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.placeholder = `Enter ${v}...`;
+        inp.value = initialValues[v] || "";
+        inp.addEventListener("input", () => {
+          initialValues[v] = inp.value;
+          previewEl.value = buildPreviewText();
+        });
+
+        wrap.appendChild(lbl);
+        wrap.appendChild(inp);
+        varsContainer.appendChild(wrap);
+
+        if (index === 0) {
+          setTimeout(() => inp.focus(), 50);
+        }
+      });
+    }
+
+    function closeModal() {
+      host.remove();
+    }
+
+    shadow.getElementById("fs-close").addEventListener("click", closeModal);
+    shadow.getElementById("fs-cancel").addEventListener("click", closeModal);
+
+    shadow.getElementById("fs-copy").addEventListener("click", () => {
+      navigator.clipboard?.writeText(previewEl.value);
+      closeModal();
+    });
+
+    shadow.getElementById("fs-ok").addEventListener("click", () => {
+      let finalText = previewEl.value;
+      closeModal();
+
+      // If Gmail Subject box is visible and template starts with "Subject: ...", fill Subject separately
+      const gmailSubjectBox = document.querySelector('input[name="subjectbox"]');
+      if (gmailSubjectBox && isVisibleEl(gmailSubjectBox) && /^subject:\s*/i.test(finalText)) {
+        const lines = finalText.split(/\r?\n/);
+        const subjectText = lines[0].replace(/^subject:\s*/i, "").trim();
+        injectIntoEditor(gmailSubjectBox, subjectText);
+        finalText = lines.slice(1).join("\n").replace(/^\s+/, "");
+      }
+
+      if (targetEditor && injectIntoEditor(targetEditor, finalText)) {
+        // Done!
+      } else {
+        navigator.clipboard?.writeText(finalText);
+        alert("✓ Template copied to clipboard! Click inside your email/textbox and paste (Ctrl+V).");
       }
     });
 
-    const activeEl = document.activeElement;
-    const targetTextarea =
-      activeEl && (activeEl.tagName === "TEXTAREA" || activeEl.tagName === "INPUT")
-        ? activeEl
-        : document.querySelector("textarea, [contenteditable='true']");
-
-    if (targetTextarea) {
-      targetTextarea.focus();
-      if (targetTextarea.isContentEditable) {
-        targetTextarea.innerText = finalBody;
-      } else {
-        targetTextarea.value = finalBody;
-      }
-      targetTextarea.dispatchEvent(new Event("input", { bubbles: true }));
-      sendResponse({ status: "✓ Smart Template injected into textbox!" });
-    } else {
-      navigator.clipboard?.writeText(finalBody);
-      alert("✓ Template copied to clipboard! Paste (Ctrl+V) into any message box.");
-      sendResponse({ status: "✓ Template copied to clipboard!" });
-    }
+    document.body.appendChild(host);
+    sendResponse({ status: "✓ FillSync Template Builder opened — review & click OK!" });
     return true;
   }
 
