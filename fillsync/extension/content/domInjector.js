@@ -230,10 +230,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return Array.from(new Set(matches.map((m) => m.toLowerCase())));
   }
 
+  // Extract clean 10-digit phone + country code from profile.phone (e.g. "+91 9876543210" -> "9876543210" & "+91")
+  const rawProfilePhone = String(profile.phone || "").trim();
+  const phoneDigits = rawProfilePhone.replace(/\D/g, "");
+  let defaultCountryCode = "+91";
+  if (phoneDigits.length > 10 && phoneDigits.startsWith("91")) {
+    defaultCountryCode = "+91";
+  }
+
   const lookupPairs = [
     { match: ["name", "fullname", "first_name", "candidate"], value: profile.fullName },
     { match: ["email", "mail"], value: profile.email },
-    { match: ["phone", "mobile", "tel", "contact"], value: profile.phone },
+    { match: ["country_code", "countrycode", "isd", "dial_code", "phone_code", "std_code"], value: defaultCountryCode, isCountryCode: true },
+    { match: ["phone", "mobile", "tel", "contact"], value: profile.phone, isPhone: true },
     { match: ["dob", "birth", "date_of_birth"], value: profile.dob },
     { match: ["gender", "sex"], value: profile.gender },
     { match: ["city", "town"], value: profile.address?.city },
@@ -246,9 +255,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Register user folder fields with smart synonyms
   folderFields.forEach((f) => {
     if (f.key && f.value) {
+      const kLower = f.key.toLowerCase();
       lookupPairs.push({
         match: buildSynonymsForKey(f.key),
-        value: f.value
+        value: f.value,
+        isPhone: kLower.includes("phone") || kLower.includes("mobile") || kLower.includes("whatsapp")
       });
     }
   });
@@ -643,6 +654,59 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     )
   );
 
+  // Check if page has a separate country code / ISD input or select
+  const hasPageCountryCodeField = inputs.some((el) => {
+    const attr = `${el.name || ""} ${el.id || ""} ${el.placeholder || ""} ${el.getAttribute("aria-label") || ""}`.toLowerCase();
+    return ["country_code", "countrycode", "isd", "dial_code", "phone_code"].some((k) => attr.includes(k));
+  });
+
+  /**
+   * Formats a phone number smartly:
+   * - Defaults to 10-digit local number (strips 91 / +91) when a separate country code box/prefix exists
+   *   or when the field doesn't explicitly ask for country code.
+   * - Keeps +91 / 91 only when the field explicitly asks for country code / ISD / +91 and has no separate code box.
+   */
+  function formatPhoneForInput(rawPhone, inputEl, descriptor) {
+    const digits = String(rawPhone || "").replace(/\D/g, "");
+    let localPhone = digits;
+    if (digits.length === 12 && digits.startsWith("91")) {
+      localPhone = digits.slice(2);
+    } else if (digits.length === 11 && digits.startsWith("0")) {
+      localPhone = digits.slice(1);
+    }
+
+    // If maxlength is <= 10, never include 91
+    if (inputEl.maxLength > 0 && inputEl.maxLength <= 10) {
+      return localPhone;
+    }
+
+    // Check if there is a +91 prefix badge right next to the phone input
+    const nearText = (inputEl.closest(".input-group, .form-group, mat-form-field, div")?.innerText || "").toLowerCase();
+    const hasInlinePrefix = nearText.includes("+91") || nearText.includes("91 -");
+
+    if (hasPageCountryCodeField || hasInlinePrefix) {
+      return localPhone;
+    }
+
+    // Only include 91 / +91 if the field explicitly asks for country code / ISD / +91
+    const placeholder = (inputEl.placeholder || "").toLowerCase();
+    const asksForCode =
+      placeholder.includes("+91") ||
+      descriptor.includes("with country code") ||
+      descriptor.includes("include country code") ||
+      descriptor.includes("isd") ||
+      descriptor.includes("international");
+
+    if (asksForCode) {
+      if (inputEl.type === "number" || inputEl.maxLength === 12) {
+        return `91${localPhone}`;
+      }
+      return `+91${localPhone}`;
+    }
+
+    return localPhone;
+  }
+
   const delayPerField = message.useTurboSpeed ? 15 : 120;
   let filledCount = 0;
 
@@ -703,7 +767,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     );
 
     if (foundPair && foundPair.value) {
-      valueToInject = foundPair.value;
+      if (foundPair.isPhone) {
+        valueToInject = formatPhoneForInput(foundPair.value, inputEl, descriptor);
+      } else if (foundPair.isCountryCode) {
+        valueToInject = inputEl.type === "number" || inputEl.maxLength === 2 ? "91" : foundPair.value;
+      } else {
+        valueToInject = foundPair.value;
+      }
     } else if (familyPassengers.length > 0) {
       // Check sequential matching for repeating passenger forms (IRCTC Tatkal table / flight guest cards)
       const isPassengerName =
