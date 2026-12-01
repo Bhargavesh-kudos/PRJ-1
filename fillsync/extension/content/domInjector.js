@@ -56,17 +56,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // -------------------------------------------------------------------------
   if (message.action !== "FILLSYNC_INJECT_FORM") return;
 
-  // 1. Safety Check: Detect CAPTCHA or Payment Iframe
-  const hasCaptcha = Boolean(
-    document.querySelector('[class*="captcha" i], [id*="captcha" i], iframe[src*="recaptcha" i]')
+  // 1. Safety Check: Detect CAPTCHA (do NOT block form filling; just skip CAPTCHA inputs & warn if unsolved)
+  const captchaIframe = document.querySelector(
+    'iframe[src*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[src*="turnstile" i], iframe[title*="captcha" i]'
   );
-  if (hasCaptcha) {
-    alert(
-      "⚠️ FillSync Safety Halt: CAPTCHA detected on this page. Please complete the CAPTCHA manually."
-    );
-    sendResponse({ status: "Paused at CAPTCHA for safety." });
-    return true;
-  }
+  const captchaTokenField = document.querySelector(
+    'textarea[name="g-recaptcha-response"], textarea[name="h-captcha-response"], input[name="cf-turnstile-response"]'
+  );
+  const captchaTextInput = document.querySelector(
+    'input[name*="captcha" i]:not([type="hidden"]), input[id*="captcha" i]:not([type="hidden"]), input[placeholder*="captcha" i]:not([type="hidden"])'
+  );
+  const hasCaptchaWidget = Boolean(
+    captchaIframe ||
+      captchaTextInput ||
+      document.querySelector('[class*="g-recaptcha" i], [class*="h-captcha" i], [class*="cf-turnstile" i]')
+  );
+  const isCaptchaSolved = Boolean(
+    (captchaTokenField && captchaTokenField.value && captchaTokenField.value.trim().length > 0) ||
+      (captchaTextInput && captchaTextInput.value && captchaTextInput.value.trim().length > 0)
+  );
+  const hasUnsolvedCaptcha = hasCaptchaWidget && !isCaptchaSolved;
 
   // 2. Build key-value lookup dictionary from Master Profile + Selected Folder
   const profile = message.masterProfile || {};
@@ -613,6 +622,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handledRadioGroups = new Set();
 
   inputs.forEach((inputEl, idx) => {
+    // Never touch or overwrite CAPTCHA fields
+    const rawAttr = `${inputEl.name || ""} ${inputEl.id || ""} ${inputEl.className || ""} ${inputEl.placeholder || ""}`.toLowerCase();
+    if (
+      rawAttr.includes("captcha") ||
+      rawAttr.includes("recaptcha") ||
+      rawAttr.includes("h-captcha") ||
+      rawAttr.includes("turnstile")
+    ) {
+      return;
+    }
+
     const isRadio = inputEl.type === "radio";
     const isCheckbox = inputEl.type === "checkbox";
     const isSelect = inputEl.tagName === "SELECT";
@@ -698,8 +718,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
   });
 
-  // PREMIUM FEATURE 2: Multi-Step Form Auto-Next
-  if (message.isPremium && message.useMultiStep && filledCount > 0) {
+  // PREMIUM FEATURE 2: Multi-Step Form Auto-Next (skip auto-next if an unsolved CAPTCHA is present)
+  if (message.isPremium && message.useMultiStep && filledCount > 0 && !hasUnsolvedCaptcha) {
     setTimeout(() => {
       const buttons = Array.from(document.querySelectorAll("button, input[type='button']"));
       const nextBtn = buttons.find((b) => {
@@ -714,6 +734,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   const modeLabel = message.isPremium ? "Premium Mode" : "Free Mode";
-  sendResponse({ status: `✓ Filled ${filledCount} fields (${modeLabel})!` });
+  const captchaNote = hasUnsolvedCaptcha ? " (Complete CAPTCHA manually before submitting)" : "";
+  sendResponse({ status: `✓ Filled ${filledCount} fields (${modeLabel})${captchaNote}!` });
   return true;
 });
