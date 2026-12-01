@@ -579,10 +579,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
    * For text inputs — only reads labels if Premium AI mapping is on.
    */
   function getDescriptor(inputEl, isChoiceElement) {
-    // Base descriptor: name, id, placeholder (all users)
+    // Base descriptor: name, id, placeholder, formcontrolname (Angular), title (all users)
+    const formControl = inputEl.getAttribute("formcontrolname") || "";
+    const titleAttr = inputEl.getAttribute("title") || "";
     let descriptor = `${inputEl.name || ""} ${inputEl.id || ""} ${
       inputEl.placeholder || ""
-    }`.toLowerCase();
+    } ${formControl} ${titleAttr}`.toLowerCase();
 
     // For choice elements (radio, select, checkbox) — ALWAYS include label context
     // For text/textarea — only include if Premium AI mapping is on
@@ -601,17 +603,43 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (legend) labelText += " " + legend.innerText;
         }
       }
-      const parentText = inputEl.closest("label, div, fieldset, td")?.innerText?.slice(0, 80) || "";
+      const container = inputEl.closest(
+        "mat-form-field, .form-group, .input-group, .form-floating, label, div, fieldset, td"
+      );
+      let parentText = container?.innerText?.slice(0, 100) || "";
+      if (!parentText && inputEl.parentElement?.parentElement) {
+        parentText = inputEl.parentElement.parentElement.innerText?.slice(0, 100) || "";
+      }
       descriptor += ` ${ariaLabel} ${labelText} ${parentText}`.toLowerCase();
     }
 
     return descriptor;
   }
 
-  // 3. Scan DOM Inputs
+  /**
+   * Sets input/textarea value using native prototype setter so Angular & React
+   * reactive forms detect the change properly.
+   */
+  function setNativeValue(el, val) {
+    const proto =
+      el.tagName === "TEXTAREA"
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+    const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+    if (nativeSetter) {
+      nativeSetter.call(el, val);
+    } else {
+      el.value = val;
+    }
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new Event("blur", { bubbles: true }));
+  }
+
+  // 3. Scan DOM Inputs (includes masked type="password" so we can safely filter below)
   const inputs = Array.from(
     document.querySelectorAll(
-      'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="password"]), select, textarea'
+      'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="file"]):not([type="image"]), select, textarea'
     )
   );
 
@@ -622,13 +650,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handledRadioGroups = new Set();
 
   inputs.forEach((inputEl, idx) => {
-    // Never touch or overwrite CAPTCHA fields
+    // Never touch or overwrite CAPTCHA or OTP fields
     const rawAttr = `${inputEl.name || ""} ${inputEl.id || ""} ${inputEl.className || ""} ${inputEl.placeholder || ""}`.toLowerCase();
     if (
       rawAttr.includes("captcha") ||
       rawAttr.includes("recaptcha") ||
       rawAttr.includes("h-captcha") ||
-      rawAttr.includes("turnstile")
+      rawAttr.includes("turnstile") ||
+      rawAttr.includes("otp")
     ) {
       return;
     }
@@ -645,6 +674,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     // Build descriptor with label context for choice elements
     let descriptor = getDescriptor(inputEl, isChoiceElement);
+
+    // Protect real password fields, while allowing masked Phone/Aadhaar inputs (like RRB portal)
+    if (inputEl.type === "password") {
+      const isActualPassword =
+        descriptor.includes("password") ||
+        descriptor.includes("passwd") ||
+        descriptor.includes("pwd") ||
+        descriptor.includes("passcode") ||
+        descriptor.includes("mpin") ||
+        descriptor.includes("cvv");
+      const isMaskedIdentityOrPhone =
+        descriptor.includes("phone") ||
+        descriptor.includes("mobile") ||
+        descriptor.includes("aadhaar") ||
+        descriptor.includes("aadhar") ||
+        descriptor.includes("uid");
+      if (isActualPassword || !isMaskedIdentityOrPhone) {
+        return;
+      }
+    }
 
     let valueToInject = null;
 
@@ -710,9 +759,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         } else if (isCheckbox) {
           smartCheckbox(inputEl, valueToInject);
         } else {
-          inputEl.value = valueToInject;
-          inputEl.dispatchEvent(new Event("input", { bubbles: true }));
-          inputEl.dispatchEvent(new Event("change", { bubbles: true }));
+          setNativeValue(inputEl, valueToInject);
         }
       }, idx * delayPerField);
     }
