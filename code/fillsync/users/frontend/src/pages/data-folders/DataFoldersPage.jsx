@@ -62,7 +62,12 @@ export default function DataFoldersPage() {
   const [resizerModalOpen, setResizerModalOpen] = useState(false);
   const [resizerFieldIndex, setResizerFieldIndex] = useState(null);
   const [resizerPreset, setResizerPreset] = useState("passport_photo");
+  const [customWidth, setCustomWidth] = useState(400);
+  const [customHeight, setCustomHeight] = useState(400);
+  const [customMinKB, setCustomMinKB] = useState(10);
+  const [customMaxKB, setCustomMaxKB] = useState(100);
   const [resizing, setResizing] = useState(false);
+  const [resizerError, setResizerError] = useState("");
   const [premiumPromptOpen, setPremiumPromptOpen] = useState(false);
 
   // Image / Document Preview Modal
@@ -174,8 +179,11 @@ export default function DataFoldersPage() {
       updated[idx].fileName = file.name;
       updated[idx].fileSize = `${sizeKB} KB`;
       setFields(updated);
+      setResizerError("");
     };
     reader.readAsDataURL(file);
+    // Reset input so re-selecting the same file still triggers onChange
+    event.target.value = "";
   }
 
   function handleRemoveFile(idx) {
@@ -192,6 +200,25 @@ export default function DataFoldersPage() {
       setPremiumPromptOpen(true);
       return;
     }
+    const fieldKey = (fields[idx]?.key || "").toLowerCase();
+    if (fieldKey.includes("signature") || fieldKey.includes("sign")) {
+      setResizerPreset("signature");
+    } else if (fieldKey.includes("postcard")) {
+      setResizerPreset("postcard_photo");
+    } else if (
+      fieldKey.includes("marksheet") ||
+      fieldKey.includes("certificate") ||
+      fieldKey.includes("aadhaar") ||
+      fieldKey.includes("pan") ||
+      fieldKey.includes("passport") ||
+      fieldKey.includes("pdf") ||
+      fieldKey.includes("document")
+    ) {
+      setResizerPreset("document_scan");
+    } else {
+      setResizerPreset("passport_photo");
+    }
+    setResizerError("");
     setResizerFieldIndex(idx);
     setResizerModalOpen(true);
   }
@@ -200,27 +227,33 @@ export default function DataFoldersPage() {
   async function handleExecuteResizer() {
     if (resizerFieldIndex === null) return;
     const currentField = fields[resizerFieldIndex];
+    setResizerError("");
+
     if (!currentField?.value) {
-      alert("Please upload a picture or document first before optimizing.");
+      setResizerError("Please upload a JPG or PNG image first using the Upload button below.");
       return;
     }
 
     setResizing(true);
     try {
       const optimized = await optimizeImage(currentField.value, {
-        preset: resizerPreset
+        preset: resizerPreset,
+        fileName: currentField.fileName || currentField.key,
+        ...(resizerPreset === "custom"
+          ? { customWidth, customHeight, customMinKB, customMaxKB }
+          : {})
       });
 
       const updated = [...fields];
       updated[resizerFieldIndex].value = optimized.dataUrl;
       updated[resizerFieldIndex].fileName = optimized.fileName;
-      updated[resizerFieldIndex].fileSize = `${optimized.sizeKB} KB (Optimized)`;
+      updated[resizerFieldIndex].fileSize = `${optimized.sizeKB} KB (${optimized.width}x${optimized.height} Optimized)`;
       setFields(updated);
 
       setResizerModalOpen(false);
-      alert(`✓ Success! Image perfectly resized to ${optimized.width}x${optimized.height} (${optimized.sizeKB} KB) for portal requirements without blur.`);
+      alert(`✓ Success! Resized to ${optimized.width}x${optimized.height} px (${optimized.sizeKB} KB). Click "Save Folder Changes" to save it!`);
     } catch (err) {
-      alert("Error optimizing image: " + err.message);
+      setResizerError(err.message || "Error optimizing image.");
     } finally {
       setResizing(false);
     }
@@ -769,8 +802,8 @@ export default function DataFoldersPage() {
           SMART DOCUMENT & PHOTO RESIZER STUDIO MODAL (PREMIUM FEATURE)
       ===================================================================== */}
       {resizerModalOpen && (
-        <div className="fixed inset-0 z-60 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-lg p-6">
+        <div className="fixed inset-0 z-[70] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center font-bold">
@@ -781,7 +814,7 @@ export default function DataFoldersPage() {
                     ⚡ Smart Image &amp; Document Resizer Studio
                   </h3>
                   <p className="text-xs text-amber-700 font-semibold">
-                    ★ Premium Feature: Auto-Scale &amp; Compress without blur
+                    ★ Auto-Scale &amp; Compress to Portal Specs (JPG/PNG)
                   </p>
                 </div>
               </div>
@@ -791,8 +824,51 @@ export default function DataFoldersPage() {
             </div>
 
             <div className="py-5 space-y-4">
+              {/* Current File Preview / Upload right inside Resizer */}
+              {resizerFieldIndex !== null && (
+                <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {fields[resizerFieldIndex]?.value?.startsWith("data:image") ? (
+                      <img
+                        src={fields[resizerFieldIndex].value}
+                        alt="Preview"
+                        className="w-12 h-12 rounded-lg object-contain bg-white border border-slate-200 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                        <ImageIcon className="w-5 h-5 text-slate-400" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-800 truncate">
+                        {fields[resizerFieldIndex]?.fileName || "No file uploaded yet"}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {fields[resizerFieldIndex]?.fileSize || "Upload a JPG/PNG image below"}
+                      </p>
+                    </div>
+                  </div>
+                  <label className="cursor-pointer shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-[11px] font-bold text-slate-700 hover:bg-slate-100">
+                    <Upload className="w-3 h-3" />
+                    {fields[resizerFieldIndex]?.value ? "Change" : "Upload"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => handleFileUpload(resizerFieldIndex, e)}
+                    />
+                  </label>
+                </div>
+              )}
+
+              {resizerError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                  {resizerError}
+                </div>
+              )}
+
               <p className="text-xs text-slate-600">
-                Govt exams (SSC, UPSC, NTA, JEE, Banking) and travel portals reject photos if the file size is outside their strict threshold (e.g. 20 KB to 50 KB). Choose a portal preset below:
+                Choose a portal preset below (or pick Custom to enter your own dimensions and KB limit):
               </p>
 
               {/* Preset Radios */}
@@ -810,7 +886,7 @@ export default function DataFoldersPage() {
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-slate-900">{p.label}</span>
                       <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">
-                        Target: {p.minKB}–{p.maxKB} KB
+                        {p.id === "custom" ? "Custom" : `Target: ${p.minKB}–${p.maxKB} KB`}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-1">{p.description}</p>
@@ -818,11 +894,56 @@ export default function DataFoldersPage() {
                 ))}
               </div>
 
+              {resizerPreset === "custom" && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Width (px)</label>
+                    <input
+                      type="number"
+                      min="50"
+                      value={customWidth}
+                      onChange={(e) => setCustomWidth(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Height (px)</label>
+                    <input
+                      type="number"
+                      min="50"
+                      value={customHeight}
+                      onChange={(e) => setCustomHeight(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Min KB</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={customMinKB}
+                      onChange={(e) => setCustomMinKB(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Max KB</label>
+                    <input
+                      type="number"
+                      min="5"
+                      value={customMaxKB}
+                      onChange={(e) => setCustomMaxKB(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+
               {/* Clarity Guarantee Badge */}
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex items-start gap-2">
                 <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <span>
-                  <strong>Anti-Blur Technology:</strong> Uses high-precision bicubic resampling with sharpness &amp; ink contrast boosting, guaranteeing text and faces stay 100% crisp.
+                  <strong>Full Fit &amp; Anti-Blur:</strong> Signatures &amp; documents fit 100% inside the frame without cutting edges, while ink contrast &amp; sharpness stay crisp.
                 </span>
               </div>
             </div>
@@ -839,7 +960,7 @@ export default function DataFoldersPage() {
                 type="button"
                 onClick={handleExecuteResizer}
                 disabled={resizing}
-                className="inline-flex items-center gap-1.5 px-6 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm transition-colors"
+                className="inline-flex items-center gap-1.5 px-6 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-bold shadow-sm transition-colors"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 {resizing ? "Optimizing..." : "Apply & Optimize Now"}
@@ -853,7 +974,7 @@ export default function DataFoldersPage() {
           PREMIUM UPGRADE ALERT MODAL (FOR FREE USERS)
       ===================================================================== */}
       {premiumPromptOpen && (
-        <div className="fixed inset-0 z-60 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[70] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl border border-amber-300 shadow-2xl w-full max-w-md p-6 text-center">
             <div className="w-14 h-14 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto mb-4 shadow-sm">
               <Crown className="w-7 h-7 text-amber-600" />
@@ -898,7 +1019,7 @@ export default function DataFoldersPage() {
           DOCUMENT / PHOTO PREVIEW MODAL
       ===================================================================== */}
       {previewFile && (
-        <div className="fixed inset-0 z-60 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[70] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 overflow-hidden flex flex-col items-center">
             <div className="w-full flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
               <div>
