@@ -4,7 +4,7 @@
     {
       "label": "🚀 Run FillSync (Backend + Frontend)",
       "type": "shell",
-      "command": "node fillsync/start-project.js",
+      "command": "node code/fillsync/start-project.js",
       "group": {
         "kind": "build",
         "isDefault": true
@@ -23,7 +23,7 @@
       "type": "shell",
       "command": "npm run dev",
       "options": {
-        "cwd": "${workspaceFolder}/fillsync/users/frontend"
+        "cwd": "${workspaceFolder}/code/fillsync/users/frontend"
       },
       "problemMatcher": []
     },
@@ -32,7 +32,7 @@
       "type": "shell",
       "command": "node server.js",
       "options": {
-        "cwd": "${workspaceFolder}/fillsync/users/backend"
+        "cwd": "${workspaceFolder}/code/fillsync/users/backend"
       },
       "problemMatcher": []
     }

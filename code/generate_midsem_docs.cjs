@@ -1393,7 +1393,7 @@ function createPowerPointPresentation() {
 // MAIN EXECUTION
 // ============================================================================
 async function main() {
-  const rootDir = __dirname;
+  const rootDir = path.resolve(__dirname, "..");
 
   // 1. Generate Word Document
   console.log("Generating Word Document (Clean Student Format)...");

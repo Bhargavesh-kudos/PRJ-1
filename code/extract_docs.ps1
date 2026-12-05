@@ -18,7 +18,8 @@ function Dump-Docx($docxPath, $outPath) {
     }
 }
 
-Dump-Docx "PRJ-1 Project(SRS).docx" "extracted_srs.txt"
-Dump-Docx "PRJ-1 Project(Feasability study).docx" "extracted_feasibility.txt"
-Dump-Docx "Planning - Feature Identification(prj1).docx" "extracted_planning.txt"
+$projectRoot = Split-Path -Parent $PSScriptRoot
+Dump-Docx (Join-Path $projectRoot "PRJ-1 Project(SRS).docx") (Join-Path $projectRoot "extracted_srs.txt")
+Dump-Docx (Join-Path $projectRoot "PRJ-1 Project(Feasability study).docx") (Join-Path $projectRoot "extracted_feasibility.txt")
+Dump-Docx (Join-Path $projectRoot "Planning - Feature Identification(prj1).docx") (Join-Path $projectRoot "extracted_planning.txt")
 Write-Host "Extracted successfully"

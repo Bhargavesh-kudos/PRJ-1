@@ -1,14 +1,15 @@
 # Dependencies
 node_modules/
-*/node_modules/
-*/*/node_modules/
-*/*/*/node_modules/
+**/node_modules/
 
 # Production builds
 dist/
 build/
-*/dist/
-*/build/
+**/dist/
+**/build/
+
+# Office temp lock files
+~$*
 
 # Environment and sensitive keys
 .env.local
