@@ -287,8 +287,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const k = rawKey.toLowerCase();
     const matches = [k];
 
-    // Basic word splits
-    const words = k.split(/[\s/()_,-]+/).filter((w) => w.length > 2);
+    // Filter out noisy generic words that cause cross-field collisions (e.g. "present", "number", "name", "pin" in school name)
+    const stopWords = new Set([
+      "present", "permanent", "number", "num", "name", "full", "primary", "alternate",
+      "exact", "same", "place", "medium", "class", "school", "college", "board",
+      "exam", "govt", "booking", "point", "details", "info", "user", "form",
+      "card", "line", "with", "for", "and", "the", "from", "10th", "12th",
+      "correspondence", "typing", "skill", "test", "year", "code", "id"
+    ]);
+    const words = k
+      .split(/[\s/()_,-]+/)
+      .filter((w) => w.length > 2 && !stopWords.has(w));
     words.forEach((w) => matches.push(w));
 
     // Common Travel Patterns
@@ -413,8 +422,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (k.includes("blood group")) {
       matches.push("blood_group", "blood", "bg");
     }
-    if (k.includes("pin code") || k.includes("pincode") || k.includes("zip")) {
-      matches.push("pin", "pincode", "zip", "postal", "postal_code");
+    if (k.includes("pin code") || k.includes("pincode") || k.includes("postal code") || (k.includes("zip") && !k.includes("school"))) {
+      matches.push("pin", "pincode", "pin_code", "respincode", "zip", "postal", "postal_code", "postcode");
+    }
+    if (k.includes("house") || k.includes("flat") || k.includes("door")) {
+      matches.push("resaddress1", "address1", "flat", "house_no", "door_no", "block_no");
+    }
+    if (k.includes("street") || k.includes("locality")) {
+      matches.push("resaddress2", "address2", "street", "lane", "locality");
+    }
+    if (k.includes("post office")) {
+      matches.push("post_office", "postoffice", "respostoffice");
+    }
+    if (k.includes("correspondence address") || k.includes("permanent full address") || k === "address") {
+      matches.push("full_address", "correspondence_address", "permanent_address", "resaddress3");
     }
     if (k.includes("marital") || k.includes("marriage")) {
       matches.push("marital", "marital_status", "marriage_status", "married");
@@ -441,27 +462,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   const lookupPairs = [
-    { match: ["name", "fullname", "first_name", "candidate"], value: profile.fullName },
     { match: ["email", "mail"], value: profile.email },
     { match: ["country_code", "countrycode", "isd", "dial_code", "phone_code", "std_code"], value: defaultCountryCode, isCountryCode: true },
     { match: ["phone", "mobile", "tel", "contact"], value: profile.phone, isPhone: true },
-    { match: ["dob", "birth", "date_of_birth"], value: profile.dob },
+    { match: ["dob", "birth", "date_of_birth", "birthdate", "dateofbirth"], value: profile.dob, isDob: true },
     { match: ["gender", "sex"], value: profile.gender },
-    { match: ["city", "town"], value: profile.address?.city },
-    { match: ["state", "province"], value: profile.address?.state },
-    { match: ["pin", "zip", "postal", "pincode"], value: profile.address?.pinCode },
+    { match: ["pincode", "pin_code", "respincode", "postal_code", "postcode", "zip", "pin"], value: profile.address?.pinCode, isPin: true },
+    { match: ["city", "town", "rescity", "district"], value: profile.address?.city },
+    { match: ["state", "province", "resstate"], value: profile.address?.state },
     { match: ["country", "nation"], value: profile.address?.country },
-    { match: ["street", "address", "line1"], value: profile.address?.street }
+    { match: ["fullname", "full_name", "first_name", "candidate", "name"], value: profile.fullName },
+    { match: ["resaddress1", "resaddress2", "street", "address", "line1"], value: profile.address?.street, isAddress: true }
   ];
 
   // Register user folder fields with smart synonyms
   folderFields.forEach((f) => {
     if (f.key && f.value) {
       const kLower = f.key.toLowerCase();
+      const isSchoolOrBoard = kLower.includes("school") || kLower.includes("college");
+      const isPinField =
+        !isSchoolOrBoard &&
+        (kLower.includes("pin code") || kLower.includes("pincode") || kLower.includes("zip") || kLower.includes("postal"));
+      const isAddrField =
+        kLower.includes("address") || kLower.includes("street") || kLower.includes("house") || kLower.includes("flat") || kLower.includes("locality");
       lookupPairs.push({
         match: buildSynonymsForKey(f.key),
         value: f.value,
-        isPhone: kLower.includes("phone") || kLower.includes("mobile") || kLower.includes("whatsapp")
+        isPhone: kLower.includes("phone") || kLower.includes("mobile") || kLower.includes("whatsapp"),
+        isDob: kLower.includes("dob") || kLower.includes("date of birth"),
+        isPin: isPinField,
+        isAddress: isAddrField
       });
     }
   });
@@ -787,46 +817,234 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   /**
-   * Helper: Get label/context text for ANY form element (used for free + premium users).
-   * For radio, select, checkbox — always reads labels so they can be matched.
-   * For text inputs — only reads labels if Premium AI mapping is on.
+   * Helper 1: Own attributes & direct <label for> / <legend> ONLY (High confidence, no parent container bleed).
    */
-  function getDescriptor(inputEl, isChoiceElement) {
-    // Base descriptor: name, id, placeholder, formcontrolname (Angular), title (all users)
+  function getOwnDescriptor(inputEl) {
     const formControl = inputEl.getAttribute("formcontrolname") || "";
     const titleAttr = inputEl.getAttribute("title") || "";
-    let descriptor = `${inputEl.name || ""} ${inputEl.id || ""} ${
-      inputEl.placeholder || ""
-    } ${formControl} ${titleAttr}`.toLowerCase();
+    const ariaLabel = inputEl.getAttribute("aria-label") || "";
+    let labelText = "";
+    if (inputEl.id) {
+      const linkedLabel = document.querySelector(`label[for="${inputEl.id}"]`);
+      if (linkedLabel) labelText = linkedLabel.innerText;
+    }
+    if (inputEl.type === "radio") {
+      const fieldset = inputEl.closest("fieldset");
+      if (fieldset) {
+        const legend = fieldset.querySelector("legend");
+        if (legend) labelText += " " + legend.innerText;
+      }
+    }
+    return `${inputEl.name || ""} ${inputEl.id || ""} ${inputEl.placeholder || ""} ${formControl} ${titleAttr} ${ariaLabel} ${labelText}`.toLowerCase();
+  }
 
-    // For choice elements (radio, select, checkbox) — ALWAYS include label context
-    // For text/textarea — only include if Premium AI mapping is on
-    if (isChoiceElement || (message.isPremium && message.useAiMapping)) {
-      const ariaLabel = inputEl.getAttribute("aria-label") || "";
-      let labelText = "";
-      if (inputEl.id) {
-        const linkedLabel = document.querySelector(`label[for="${inputEl.id}"]`);
-        if (linkedLabel) labelText = linkedLabel.innerText;
+  /**
+   * Helper 2: Immediate small wrapper text (only used as fallback when own attributes don't match).
+   */
+  function getContextDescriptor(inputEl) {
+    const container = inputEl.closest("mat-form-field, .form-group, .input-group, .form-floating, label, td");
+    if (container && container.querySelectorAll("input, select, textarea").length <= 2) {
+      return (container.innerText || "").slice(0, 80).toLowerCase();
+    }
+    const parentDiv = inputEl.parentElement;
+    if (parentDiv && parentDiv.querySelectorAll("input, select, textarea").length === 1) {
+      return (parentDiv.innerText || "").slice(0, 60).toLowerCase();
+    }
+    return "";
+  }
+
+  /**
+   * Parses any DOB format (YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY) into components.
+   */
+  function parseDobParts(rawDob) {
+    const s = String(rawDob || "").trim();
+    if (!s) return null;
+    let year, month, day;
+
+    // YYYY-MM-DD or YYYY/MM/DD
+    let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (m) {
+      year = parseInt(m[1], 10);
+      month = parseInt(m[2], 10);
+      day = parseInt(m[3], 10);
+    } else {
+      // DD/MM/YYYY or DD-MM-YYYY
+      m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+      if (m) {
+        day = parseInt(m[1], 10);
+        month = parseInt(m[2], 10);
+        year = parseInt(m[3], 10);
       }
-      // For radio buttons, also check the fieldset/legend for group context
-      if (inputEl.type === "radio") {
-        const fieldset = inputEl.closest("fieldset");
-        if (fieldset) {
-          const legend = fieldset.querySelector("legend");
-          if (legend) labelText += " " + legend.innerText;
-        }
-      }
-      const container = inputEl.closest(
-        "mat-form-field, .form-group, .input-group, .form-floating, label, div, fieldset, td"
-      );
-      let parentText = container?.innerText?.slice(0, 100) || "";
-      if (!parentText && inputEl.parentElement?.parentElement) {
-        parentText = inputEl.parentElement.parentElement.innerText?.slice(0, 100) || "";
-      }
-      descriptor += ` ${ariaLabel} ${labelText} ${parentText}`.toLowerCase();
     }
 
-    return descriptor;
+    if (!year || !month || !day || month < 1 || month > 12 || day < 1 || day > 31) {
+      const parsed = new Date(s);
+      if (isNaN(parsed.getTime())) return null;
+      year = parsed.getFullYear();
+      month = parsed.getMonth() + 1;
+      day = parsed.getDate();
+    }
+
+    return {
+      year,
+      monthIndex: month - 1,
+      monthNum: String(month).padStart(2, "0"),
+      day,
+      dayStr: String(day).padStart(2, "0")
+    };
+  }
+
+  /**
+   * Smartly fills DOB inputs AND custom calendar popups (IRCTC PrimeNG p-calendar / ui-datepicker / mat-datepicker).
+   */
+  function smartFillDate(inputEl, rawDob) {
+    const parts = parseDobParts(rawDob);
+    if (!parts) {
+      setNativeValue(inputEl, rawDob);
+      return;
+    }
+
+    const { year, monthIndex, monthNum, day, dayStr } = parts;
+    const monthNames = [
+      "january", "february", "march", "april", "may", "june",
+      "july", "august", "september", "october", "november", "december"
+    ];
+    const monthShort = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+    // 1. Native <input type="date"> expects YYYY-MM-DD
+    if (inputEl.type === "date") {
+      setNativeValue(inputEl, `${year}-${monthNum}-${dayStr}`);
+      return;
+    }
+
+    // 2. Text / Custom Calendar input: format nicely (DD/MM/YYYY default for Indian portals)
+    const ph = (inputEl.placeholder || "").toLowerCase();
+    let formattedText = `${dayStr}/${monthNum}/${year}`;
+    if (ph.includes("yyyy-mm")) formattedText = `${year}-${monthNum}-${dayStr}`;
+    else if (ph.includes("yyyy/mm")) formattedText = `${year}/${monthNum}/${dayStr}`;
+    else if (ph.includes("mm/dd")) formattedText = `${monthNum}/${dayStr}/${year}`;
+    else if (ph.includes("dd-mm")) formattedText = `${dayStr}-${monthNum}-${year}`;
+
+    if (!inputEl.readOnly) {
+      setNativeValue(inputEl, formattedText);
+    }
+
+    // 3. Open and interact with Calendar Popup if this is a datepicker widget (e.g. IRCTC <p-calendar>)
+    const calWrapper = inputEl.closest("p-calendar, .p-calendar, .ui-calendar, mat-form-field, .input-group, .datepicker");
+    inputEl.focus();
+    inputEl.click();
+
+    const getVisiblePopup = () => {
+      const candidates = Array.from(
+        document.querySelectorAll(
+          ".p-datepicker, .ui-datepicker, .datepicker-dropdown, mat-datepicker-content, .flatpickr-calendar"
+        )
+      );
+      return candidates.find((el) => {
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
+      });
+    };
+
+    if (!getVisiblePopup() && calWrapper) {
+      const toggleBtn = calWrapper.querySelector(
+        "button.p-datepicker-trigger, button.ui-datepicker-trigger, mat-datepicker-toggle button, button[aria-label*='calendar' i], .input-group-text"
+      );
+      if (toggleBtn) toggleBtn.click();
+    }
+
+    const clickDayInPopup = (popup) => {
+      const dayCells = Array.from(
+        popup.querySelectorAll(
+          ".p-datepicker-calendar td:not(.p-datepicker-other-month) span:not(.p-disabled), " +
+          ".ui-datepicker-calendar td:not(.ui-datepicker-other-month) a:not(.ui-state-disabled), " +
+          ".mat-calendar-body-cell:not(.mat-calendar-body-disabled) .mat-calendar-body-cell-content, " +
+          ".flatpickr-day:not(.prevMonthDay):not(.nextMonthDay):not(.flatpickr-disabled), " +
+          "td.day:not(.old):not(.new):not(.disabled)"
+        )
+      );
+      const targetCell = dayCells.find((c) => {
+        const r = c.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && c.textContent.trim() === String(day);
+      });
+      if (targetCell) {
+        targetCell.click();
+        inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+        inputEl.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      }
+      return false;
+    };
+
+    setTimeout(() => {
+      const popup = getVisiblePopup();
+      if (!popup) return;
+
+      const yearSelect = popup.querySelector(
+        "select.p-datepicker-year, select.ui-datepicker-year, select[aria-label*='year' i], select.flatpickr-monthDropdown-months + .numInputWrapper input"
+      );
+      const monthSelect = popup.querySelector(
+        "select.p-datepicker-month, select.ui-datepicker-month, select[aria-label*='month' i], select.flatpickr-monthDropdown-months"
+      );
+
+      if (yearSelect && yearSelect.tagName === "SELECT") {
+        const yOpt = Array.from(yearSelect.options).find(
+          (o) => o.value.trim() === String(year) || o.text.trim() === String(year)
+        );
+        if (yOpt) {
+          yearSelect.value = yOpt.value;
+          yearSelect.dispatchEvent(new Event("change", { bubbles: true }));
+          yearSelect.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      } else if (yearSelect && yearSelect.tagName === "INPUT") {
+        setNativeValue(yearSelect, String(year));
+      }
+
+      if (monthSelect && monthSelect.tagName === "SELECT") {
+        const mOpt = Array.from(monthSelect.options).find((o) => {
+          const ov = o.value.trim().toLowerCase();
+          const ot = o.text.trim().toLowerCase();
+          return (
+            ov === String(monthIndex) ||
+            ot.includes(monthNames[monthIndex]) ||
+            ot.includes(monthShort[monthIndex]) ||
+            ov === String(monthIndex + 1)
+          );
+        });
+        if (mOpt) {
+          monthSelect.value = mOpt.value;
+          monthSelect.dispatchEvent(new Event("change", { bubbles: true }));
+          monthSelect.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
+
+      // If PrimeNG / Material uses clickable Year/Month view buttons instead of <select>
+      if (!yearSelect) {
+        const yearBtn = popup.querySelector("button.p-datepicker-year, button.mat-calendar-period-button");
+        if (yearBtn) {
+          yearBtn.click();
+          setTimeout(() => {
+            const yrCells = Array.from(popup.querySelectorAll(".p-yearpicker-year, .mat-calendar-body-cell-content"));
+            const yrTarget = yrCells.find((el) => el.textContent.trim() === String(year));
+            if (yrTarget) {
+              yrTarget.click();
+              setTimeout(() => {
+                const moCells = Array.from(popup.querySelectorAll(".p-monthpicker-month, .mat-calendar-body-cell-content"));
+                const moTarget = moCells.find((el) => el.textContent.trim().toLowerCase().includes(monthShort[monthIndex]));
+                if (moTarget) {
+                  moTarget.click();
+                  setTimeout(() => clickDayInPopup(popup), 120);
+                }
+              }, 120);
+            }
+          }, 120);
+          return;
+        }
+      }
+
+      setTimeout(() => clickDayInPopup(popup), 130);
+    }, 180);
   }
 
   /**
@@ -938,8 +1156,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return; // already filled this radio group
     }
 
-    // Build descriptor with label context for choice elements
-    let descriptor = getDescriptor(inputEl, isChoiceElement);
+    const ownDescriptor = getOwnDescriptor(inputEl);
+    const useContext = isChoiceElement || (message.isPremium && message.useAiMapping);
+    const contextDescriptor = useContext ? getContextDescriptor(inputEl) : "";
+    const descriptor = `${ownDescriptor} ${contextDescriptor}`.trim();
 
     // Protect real password fields, while allowing masked Phone/Aadhaar inputs (like RRB portal)
     if (inputEl.type === "password") {
@@ -961,14 +1181,45 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
     }
 
+    let matchedPair = null;
     let valueToInject = null;
 
-    // Check direct indexed / unique match first
-    const foundPair = lookupPairs.find((pair) =>
-      pair.match.some((keyword) => descriptor.includes(keyword))
+    // Guard so generic Address / City / State never overwrite a PIN Code box (avoiding false positives like "shipping")
+    const rawCamelStr = `${inputEl.name || ""} ${inputEl.id || ""} ${inputEl.getAttribute("formcontrolname") || ""}`;
+    const isFieldPinLike =
+      /(^|[^a-z])pin([^a-z]|$)|pincode|zip|postal|postcode/.test(ownDescriptor) ||
+      /Pin([A-Z]|$)/.test(rawCamelStr);
+
+    const isPairAllowedForField = (pair) => {
+      if (!pair.value || String(pair.value).trim() === "") return false;
+      if (isFieldPinLike && !pair.isPin) return false;
+      if (!isFieldPinLike && pair.isAddress && (ownDescriptor.includes("city") || ownDescriptor.includes("state") || ownDescriptor.includes("district"))) {
+        return false;
+      }
+      return true;
+    };
+
+    const keywordMatches = (text, keyword) => {
+      if (keyword === "pin") {
+        return /(^|[^a-z])pin([^a-z]|$)/.test(text) || /Pin([A-Z]|$)/.test(rawCamelStr);
+      }
+      return text.includes(keyword);
+    };
+
+    // Phase 1: Match on element's OWN attributes/label first (prevents parent container bleed)
+    let foundPair = lookupPairs.find(
+      (pair) => isPairAllowedForField(pair) && pair.match.some((keyword) => keywordMatches(ownDescriptor, keyword))
     );
 
+    // Phase 2: Fallback to immediate container context if own attributes didn't match
+    if (!foundPair && contextDescriptor) {
+      foundPair = lookupPairs.find(
+        (pair) => isPairAllowedForField(pair) && pair.match.some((keyword) => keywordMatches(contextDescriptor, keyword))
+      );
+    }
+
     if (foundPair && foundPair.value) {
+      matchedPair = foundPair;
       if (foundPair.isPhone) {
         valueToInject = formatPhoneForInput(foundPair.value, inputEl, descriptor);
       } else if (foundPair.isCountryCode) {
@@ -1030,6 +1281,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
         } else if (isCheckbox) {
           smartCheckbox(inputEl, valueToInject);
+        } else if (matchedPair?.isDob || inputEl.type === "date") {
+          smartFillDate(inputEl, valueToInject);
         } else {
           setNativeValue(inputEl, valueToInject);
         }
