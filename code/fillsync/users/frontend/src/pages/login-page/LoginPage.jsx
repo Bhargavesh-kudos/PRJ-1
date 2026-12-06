@@ -43,26 +43,14 @@ export default function LoginPage() {
   const { saveAuthSession } = useAuth();
   const navigate = useNavigate();
 
-  // Load previously registered / logged-in emails for downward suggestion
+  // Load ONLY locally remembered emails on this browser (never global server users)
   useEffect(() => {
-    async function fetchAccounts() {
-      try {
-        const res = await apiRequest("/auth/known-accounts");
-        const localSaved = JSON.parse(localStorage.getItem("fillsync_recent_emails") || "[]");
-        const merged = [...(res.accounts || [])];
-
-        localSaved.forEach((item) => {
-          if (!merged.some((m) => m.email.toLowerCase() === item.email.toLowerCase())) {
-            merged.push(item);
-          }
-        });
-        setKnownAccounts(merged);
-      } catch (err) {
-        const localSaved = JSON.parse(localStorage.getItem("fillsync_recent_emails") || "[]");
-        setKnownAccounts(localSaved);
-      }
+    try {
+      const localSaved = JSON.parse(localStorage.getItem("fillsync_recent_emails") || "[]");
+      setKnownAccounts(Array.isArray(localSaved) ? localSaved : []);
+    } catch (err) {
+      setKnownAccounts([]);
     }
-    fetchAccounts();
   }, []);
 
   function rememberAccountLocally(userObj) {

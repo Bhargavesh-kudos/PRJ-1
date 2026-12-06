@@ -244,36 +244,27 @@ async function collectAvailableGoogleAccounts() {
           if (parsedUser?.email && parsedUser.role !== "superadmin") {
             activeDashboardEmail = parsedUser.email.toLowerCase();
             addAccount(parsedUser, true);
+            rememberExtAccount(parsedUser);
           }
         }
         if (payload?.recent) {
           const recentList = JSON.parse(payload.recent);
           if (Array.isArray(recentList)) {
-            recentList.forEach((r) => addAccount(r, r.email?.toLowerCase() === activeDashboardEmail));
+            recentList.forEach((r) => {
+              addAccount(r, r.email?.toLowerCase() === activeDashboardEmail);
+              rememberExtAccount(r);
+            });
           }
         }
       } catch (e) {}
     }
   } catch (e) {}
 
-  // 2. Check extension's own remembered accounts
+  // 2. Check extension's own locally remembered accounts on THIS browser only
+  // (Never fetch global users from backend so other people's accounts never appear)
   try {
     const extSaved = JSON.parse(localStorage.getItem("fillsync_ext_recent_accounts") || "[]");
     extSaved.forEach((acc) => addAccount(acc, acc.email?.toLowerCase() === activeDashboardEmail));
-  } catch (e) {}
-
-  // 3. Fetch registered accounts from backend (/auth/known-accounts)
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
-    const res = await fetch(`${API_BASE}/auth/known-accounts`, { signal: ctrl.signal });
-    clearTimeout(timer);
-    if (res.ok) {
-      const data = await res.json();
-      (data.accounts || []).forEach((acc) =>
-        addAccount(acc, acc.email?.toLowerCase() === activeDashboardEmail)
-      );
-    }
   } catch (e) {}
 
   return merged;

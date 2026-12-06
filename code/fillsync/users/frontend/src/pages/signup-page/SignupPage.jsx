@@ -30,15 +30,12 @@ export default function SignupPage() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    async function loadKnown() {
-      try {
-        const res = await apiRequest("/auth/known-accounts");
-        setKnownAccounts(res.accounts || []);
-      } catch (e) {
-        // Ignore
-      }
+    try {
+      const localSaved = JSON.parse(localStorage.getItem("fillsync_recent_emails") || "[]");
+      setKnownAccounts(Array.isArray(localSaved) ? localSaved : []);
+    } catch (e) {
+      setKnownAccounts([]);
     }
-    loadKnown();
   }, []);
 
   function rememberAccountLocally(userObj) {
