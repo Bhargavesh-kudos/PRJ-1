@@ -11,12 +11,15 @@
 let API_BASE = localStorage.getItem("fillsync_api_url") || "https://fillsync-api.onrender.com/api";
 
 const loginSection = document.getElementById("loginSection");
+const googleChooserSection = document.getElementById("googleChooserSection");
+const googleAccountList = document.getElementById("googleAccountList");
 const controlsSection = document.getElementById("controlsSection");
 const folderSelect = document.getElementById("folderSelect");
 const templateSelect = document.getElementById("templateSelect");
 const statusMsg = document.getElementById("statusMsg");
 const planBadge = document.getElementById("planBadge");
 const userNameDisplay = document.getElementById("userNameDisplay");
+const userEmailDisplay = document.getElementById("userEmailDisplay");
 const apiStatusText = document.getElementById("apiStatusText");
 const apiUrlBox = document.getElementById("apiUrlBox");
 const customApiUrlInput = document.getElementById("customApiUrlInput");
@@ -71,10 +74,11 @@ let cachedTemplates = [];
 
 // Check if already logged in
 const savedToken = localStorage.getItem("fillsync_ext_token");
+const manualLogout = localStorage.getItem("fillsync_ext_manual_logout") === "1";
 if (savedToken) {
   loadUserData(savedToken);
-} else {
-  // Auto-attempt silent sync from active dashboard tab on open
+} else if (!manualLogout) {
+  // Auto-attempt silent sync from active dashboard tab on open (unless user clicked Switch/Logout)
   attemptSilentDashboardSync();
 }
 
@@ -140,6 +144,7 @@ syncDashboardBtn?.addEventListener("click", async () => {
 
     if (results && results[0] && results[0].result && results[0].result.token) {
       const { token } = results[0].result;
+      localStorage.removeItem("fillsync_ext_manual_logout");
       localStorage.setItem("fillsync_ext_token", token);
       statusMsg.textContent = "✓ Synced session from Dashboard! Loading your data...";
       await loadUserData(token);
@@ -151,13 +156,25 @@ syncDashboardBtn?.addEventListener("click", async () => {
   }
 });
 
-// 1-Click Google / Gmail Sign-In
-const googleLoginBtn = document.getElementById("googleLoginBtn");
-googleLoginBtn?.addEventListener("click", async () => {
-  const emailInput = document.getElementById("emailInput");
-  const targetEmail = (emailInput?.value || "bhargaveshpandit@gmail.com").trim();
+function rememberExtAccount(userObj) {
+  if (!userObj?.email || userObj.role === "superadmin") return;
+  try {
+    const existing = JSON.parse(localStorage.getItem("fillsync_ext_recent_accounts") || "[]");
+    const filtered = existing.filter((x) => x.email.toLowerCase() !== userObj.email.toLowerCase());
+    filtered.unshift({ name: userObj.name || userObj.email.split("@")[0], email: userObj.email });
+    localStorage.setItem("fillsync_ext_recent_accounts", JSON.stringify(filtered.slice(0, 8)));
+  } catch (e) {}
+}
 
-  statusMsg.textContent = `Signing in with Google (${targetEmail})...`;
+async function performGoogleSignIn(targetEmail, targetName = "") {
+  const cleanEmail = String(targetEmail || "").trim();
+  const cleanName = String(targetName || "").trim();
+  if (!cleanEmail) {
+    statusMsg.textContent = "Please enter your Gmail address.";
+    return;
+  }
+
+  statusMsg.textContent = `Signing in with Google (${cleanEmail})...`;
 
   try {
     const ctrl = new AbortController();
@@ -166,7 +183,7 @@ googleLoginBtn?.addEventListener("click", async () => {
     const res = await fetch(`${API_BASE}/auth/google`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: targetEmail, name: "Bhargavesh" }),
+      body: JSON.stringify({ email: cleanEmail, name: cleanName }),
       signal: ctrl.signal
     });
     clearTimeout(timer);
@@ -174,11 +191,154 @@ googleLoginBtn?.addEventListener("click", async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || "Google sign-in failed.");
 
+    rememberExtAccount(data.user);
+    localStorage.removeItem("fillsync_ext_manual_logout");
     localStorage.setItem("fillsync_ext_token", data.token);
+    googleChooserSection.style.display = "none";
     await loadUserData(data.token);
   } catch (err) {
     statusMsg.textContent = "Google Sign-In: " + err.message;
   }
+}
+
+async function collectAvailableGoogleAccounts() {
+  const merged = [];
+  const seen = new Set();
+  let activeDashboardEmail = "";
+
+  const addAccount = (acc, isDashboardActive = false) => {
+    if (!acc?.email) return;
+    const lower = acc.email.trim().toLowerCase();
+    if (!lower || seen.has(lower)) return;
+    seen.add(lower);
+    merged.push({
+      name: (acc.name || lower.split("@")[0]).trim(),
+      email: acc.email.trim(),
+      isDashboardActive
+    });
+  };
+
+  // 1. Check open Dashboard tabs for currently logged-in user + recent dashboard emails
+  try {
+    const tabs = await chrome.tabs.query({});
+    const dashboardTabs = tabs.filter(
+      (t) =>
+        t.url &&
+        (t.url.includes("localhost:5173") ||
+          t.url.includes("localhost:5000") ||
+          t.url.includes("fillsync") ||
+          t.url.includes("vercel.app"))
+    );
+    for (const tab of dashboardTabs) {
+      try {
+        const res = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: () => ({
+            user: localStorage.getItem("fillsync_user"),
+            recent: localStorage.getItem("fillsync_recent_emails")
+          })
+        });
+        const payload = res?.[0]?.result;
+        if (payload?.user) {
+          const parsedUser = JSON.parse(payload.user);
+          if (parsedUser?.email && parsedUser.role !== "superadmin") {
+            activeDashboardEmail = parsedUser.email.toLowerCase();
+            addAccount(parsedUser, true);
+          }
+        }
+        if (payload?.recent) {
+          const recentList = JSON.parse(payload.recent);
+          if (Array.isArray(recentList)) {
+            recentList.forEach((r) => addAccount(r, r.email?.toLowerCase() === activeDashboardEmail));
+          }
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+
+  // 2. Check extension's own remembered accounts
+  try {
+    const extSaved = JSON.parse(localStorage.getItem("fillsync_ext_recent_accounts") || "[]");
+    extSaved.forEach((acc) => addAccount(acc, acc.email?.toLowerCase() === activeDashboardEmail));
+  } catch (e) {}
+
+  // 3. Fetch registered accounts from backend (/auth/known-accounts)
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const res = await fetch(`${API_BASE}/auth/known-accounts`, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      (data.accounts || []).forEach((acc) =>
+        addAccount(acc, acc.email?.toLowerCase() === activeDashboardEmail)
+      );
+    }
+  } catch (e) {}
+
+  return merged;
+}
+
+// 1-Click Google / Gmail Sign-In -> Opens Multi-Account Chooser
+const googleLoginBtn = document.getElementById("googleLoginBtn");
+googleLoginBtn?.addEventListener("click", async () => {
+  loginSection.style.display = "none";
+  googleChooserSection.style.display = "block";
+  googleAccountList.innerHTML = `<div style="font-size:11px;color:#64748b;padding:8px 0">Loading your accounts...</div>`;
+  statusMsg.textContent = "Choose a Google account to continue.";
+
+  const accounts = await collectAvailableGoogleAccounts();
+  googleAccountList.innerHTML = "";
+
+  if (accounts.length === 0) {
+    googleAccountList.innerHTML = `<div style="font-size:11px;color:#64748b;padding:4px 0">No saved accounts found yet. Enter your Gmail below.</div>`;
+  } else {
+    accounts.forEach((acc) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "account-item";
+
+      const avatar = document.createElement("div");
+      avatar.className = "account-avatar";
+      avatar.textContent = (acc.name || acc.email)[0].toUpperCase();
+
+      const info = document.createElement("div");
+      info.style.cssText = "min-width:0;flex:1;";
+      const nameDiv = document.createElement("div");
+      nameDiv.style.cssText = "font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+      nameDiv.textContent = acc.name;
+      const emailDiv = document.createElement("div");
+      emailDiv.style.cssText = "font-size:10px;color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+      emailDiv.textContent = acc.email;
+      info.appendChild(nameDiv);
+      info.appendChild(emailDiv);
+
+      btn.appendChild(avatar);
+      btn.appendChild(info);
+
+      if (acc.isDashboardActive) {
+        const badge = document.createElement("span");
+        badge.className = "account-badge";
+        badge.textContent = "Dashboard";
+        btn.appendChild(badge);
+      }
+
+      btn.addEventListener("click", () => performGoogleSignIn(acc.email, acc.name));
+      googleAccountList.appendChild(btn);
+    });
+  }
+});
+
+document.getElementById("closeGoogleChooserBtn")?.addEventListener("click", () => {
+  googleChooserSection.style.display = "none";
+  loginSection.style.display = "block";
+  statusMsg.textContent = "";
+});
+
+document.getElementById("customGoogleSubmitBtn")?.addEventListener("click", () => {
+  const gName = document.getElementById("customGoogleName")?.value || "";
+  const gEmail = document.getElementById("customGoogleEmail")?.value || "";
+  performGoogleSignIn(gEmail, gName);
 });
 
 document.getElementById("loginBtn").addEventListener("click", async () => {
@@ -201,6 +361,7 @@ document.getElementById("loginBtn").addEventListener("click", async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.message);
 
+    localStorage.removeItem("fillsync_ext_manual_logout");
     localStorage.setItem("fillsync_ext_token", data.token);
     await loadUserData(data.token);
   } catch (err) {
@@ -228,9 +389,11 @@ async function loadUserData(token) {
     cachedProfile = profData.profile;
     cachedFolders = foldData.folders || [];
     cachedTemplates = tplData.templates || [];
+    rememberExtAccount(currentUser);
 
-    // Update User Name & Plan Badge (Normal Free vs Premium)
+    // Update User Name, Email & Plan Badge (Normal Free vs Premium)
     userNameDisplay.textContent = currentUser.name;
+    if (userEmailDisplay) userEmailDisplay.textContent = currentUser.email || "";
     const isPremium = currentUser.role === "premium";
 
     if (isPremium) {
@@ -341,10 +504,12 @@ document.getElementById("injectTemplateBtn").addEventListener("click", async () 
 
 document.getElementById("logoutBtn").addEventListener("click", () => {
   localStorage.removeItem("fillsync_ext_token");
+  localStorage.setItem("fillsync_ext_manual_logout", "1");
   currentUser = null;
   planBadge.textContent = "Not Signed In";
   planBadge.className = "badge-free";
   loginSection.style.display = "block";
+  googleChooserSection.style.display = "none";
   controlsSection.style.display = "none";
-  statusMsg.textContent = "Logged out.";
+  statusMsg.textContent = "Logged out. Pick an account with Google Sign-In or Password.";
 });
