@@ -11,20 +11,14 @@ FillSync is a comprehensive, AI-assisted form automation platform and Chrome Ext
 ---
 
 ## 📂 Repository Structure
-- **`code/`** — All source code, scripts & extension packages:
+- **`code/`** — Complete source code & extension packages:
   - **`fillsync/`** — Main application:
     - **`users/`** — User website (React + Vite, Tailwind CSS) & backend API (Node.js/Express, AES-256 encryption, Razorpay gateway)
     - **`extension/`** — Synced copy of Chromium Manifest V3 browser extension
     - **`superadmin/`** — Administrative management dashboard
     - **`shared-database/`** — Encrypted local storage and state management
   - **`fillsync-extension/`** & **`fillsync-extension.zip`** — Primary Chrome Manifest V3 extension & downloadable package
-  - **`test-form.html`**, **`run.bat`**, **`generate_midsem_docs.cjs`**, **`extract_docs.ps1`**
-- **Documentation & Reports (root):**
-  - `Planning – Feature Identification(prj1).docx`
-  - `PRJ-1 Project(Feasability study).docx`
-  - `PRJ-1 Project(SRS).docx`
-  - `PRJ - 1 Final Report.docx`
-  - `PRJ-1 course handout.pdf`
+  - **`test-form.html`** & **`run.bat`** — Test sandbox form & local startup script
 
 ---
 

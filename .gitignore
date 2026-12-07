@@ -8,8 +8,18 @@ build/
 **/dist/
 **/build/
 
-# Office temp lock files
+# Office temp lock files & academic documents (keep repo code-only)
 ~$*
+*.docx
+*.pptx
+*.pdf
+extracted_*.txt
+ER Diagram*
+code/generate_*.cjs
+code/extract_docs.ps1
+code/fillsync/users/backend/create_docx_report.cjs
+code/fillsync/users/backend/create_pptx_presentation.cjs
+code/fillsync/users/backend/generate_team_handbook_docx.cjs
 
 # Environment and sensitive keys
 .env.local
